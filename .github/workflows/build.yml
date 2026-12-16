@@ -1,0 +1,51 @@
+name: Platform builds
+on:
+  workflow_dispatch:
+    inputs:
+      endpoint:
+        description: Cloudflare HTTPS origin for installed apps
+        type: string
+        required: false
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: linux, output: 'build/linux/x64/release/bundle/'}
+          - {os: windows-latest, target: windows, output: 'build/windows/x64/runner/Release/'}
+          - {os: ubuntu-latest, target: apk, output: 'build/app/outputs/flutter-apk/*.apk'}
+          - {os: ubuntu-latest, target: web, output: 'build/web/'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: matrix.target == 'apk'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: matrix.target == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y clang ninja-build libgtk-3-dev libsecret-1-dev libjsoncpp-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpulse-dev libasound2-dev libx11-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      - run: flutter pub get
+      - name: Compile
+        env:
+          ENDPOINT: ${{ inputs.endpoint }}
+        shell: bash
+        run: |
+          flags=()
+          if [ "${{ matrix.target }}" = "web" ]; then flags+=(--no-web-resources-cdn); fi
+          flutter build ${{ matrix.target }} --release --dart-define="RELAY_URL=$ENDPOINT" "${flags[@]}"
+      - if: matrix.target == 'linux'
+        run: tar -czf relay-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-${{ matrix.target }}
+          path: ${{ matrix.target == 'linux' && 'relay-linux-x64.tar.gz' || matrix.output }}
+          if-no-files-found: error

@@ -1,4 +1,4 @@
-Read the [Relay brief](https://chatgpt.com/space/page_64c1978e7c0881918e0f0417aed38685) alongside this roadmap. The milestones below are proposed engineering decisions for review. No build or release has started.
+Read the [Relay specification](spec.md) alongside this roadmap. The milestones below outline the staged engineering plan across platforms.
 
 **Goal.** An Android user can send original photos and a folder to a Windows or Linux user who opens a link, chooses the files to keep and resumes after losing the connection.
 

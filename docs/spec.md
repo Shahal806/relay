@@ -1,6 +1,6 @@
 Relay will let people share content between phones and computers nearby or across the world. Both devices stay online during a live transfer.
 
-The [Relay implementation roadmap](https://chatgpt.com/space/page_dae2d7040fd481918f20701ce5082c7d) covers seven stages, from the first Android-to-browser transfer through release testing and rollback.
+The [Relay implementation roadmap](roadmap.md) covers seven stages, from the first Android-to-browser transfer through release testing and rollback.
 
 # In scope
 

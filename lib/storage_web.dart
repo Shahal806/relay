@@ -4,6 +4,21 @@ import 'dart:typed_data';
 import 'package:cross_file/cross_file.dart';
 import 'storage.dart' show Part, Pick;
 
+@JS('relaySlice')
+external JSPromise<JSUint8Array> _slice(String url, int start, int end);
+@JS('relayRelease')
+external void releaseSource(String path);
+
+class BrowserFile extends XFile {
+  final int size;
+  BrowserFile(String url, this.size, {String? name})
+    : super(url, name: name, length: size);
+  @override
+  Stream<Uint8List> openRead([int? start, int? end]) async* {
+    yield (await _slice(path, start ?? 0, end ?? size).toDart).toDart;
+  }
+}
+
 @JS('relayFiles')
 external JSPromise<JSString> _call(
   String op,
@@ -24,7 +39,7 @@ Future<List<Pick>> chooseFiles(bool folder) async {
     for (final f in files)
       (
         path: f['name'] as String,
-        file: XFile(f['url'], name: f['name'], length: f['size']),
+        file: BrowserFile(f['url'], f['size'], name: f['name']),
       ),
   ];
 }
@@ -35,6 +50,9 @@ Future<String> tempAudio() async => 'voice.m4a';
 Future<int?> available(String? folder) async =>
     int.tryParse(await invoke('space'));
 Future<Part> partFor(String key) async => WebPart(key);
+
+Future<String> saveBatch(List<List<String>> files) =>
+    invoke('batch', '', jsonEncode(files));
 
 class WebPart implements Part {
   final String key;
@@ -59,7 +77,11 @@ class WebPart implements Part {
   @override
   Future<int> length() async => int.parse(await invoke('length', key));
   @override
-  Future<XFile> file() async => XFile(await invoke('url', key));
+  Future<XFile> file() async {
+    final f = jsonDecode(await invoke('url', key));
+    return BrowserFile(f[0], f[1]);
+  }
+
   @override
   Future<void> remove() async {
     await invoke('remove', key);

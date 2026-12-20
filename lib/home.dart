@@ -315,13 +315,22 @@ class HomeState extends State<Home> {
                             gap,
                             join(),
                           ] else
-                            IntrinsicHeight(
+                            Padding(
+                              padding: EdgeInsets.zero,
                               child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Expanded(flex: 55, child: invite()),
                                   const SizedBox(width: 20),
-                                  Expanded(flex: 45, child: join()),
+                                  Expanded(
+                                    flex: 45,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 340,
+                                      ),
+                                      child: join(),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -484,9 +493,9 @@ class HomeState extends State<Home> {
     final live = s.status == 'Ready to pair';
     final num = s.number;
     return card(
-      LayoutBuilder(
-        builder: (context, box) {
-          final compact = box.maxWidth < 420;
+      Builder(
+        builder: (context) {
+          final compact = MediaQuery.sizeOf(context).width < 505;
           final qr = Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -787,7 +796,15 @@ class HomeState extends State<Home> {
                 ? 'Auto-accept files'
                 : 'Ask before receiving',
           ),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: s.availablePeers.containsKey(e.key)
+              ? TextButton(
+                  onPressed: () {
+                    s.connect(s.availablePeers[e.key]!, expected: e.key);
+                    setState(() => tab = 0);
+                  },
+                  child: const Text('Reconnect'),
+                )
+              : const Icon(Icons.chevron_right),
           onTap: () => manage(e.key, e.value.name),
         ),
     ],

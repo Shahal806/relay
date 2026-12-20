@@ -71,6 +71,10 @@ class Item {
   }
 }
 
+bool bundle(List<Item> items, bool directory) =>
+    !directory &&
+    items.every((i) => i.kind == 'file') &&
+    (items.length > 1 || items.any((i) => i.path.contains('/')));
 void validate(List<Item> items) {
   final names = <String>{}, ids = <int>{};
   if (items.isEmpty || items.length > 1000)
@@ -79,6 +83,14 @@ void validate(List<Item> items) {
     safePath(i.path);
     if (!names.add(i.path.toLowerCase()) || !ids.add(i.id))
       throw const FormatException('Duplicate filename or identifier');
+  }
+  for (final path in names) {
+    var parent = path;
+    while (parent.contains('/')) {
+      parent = parent.substring(0, parent.lastIndexOf('/'));
+      if (names.contains(parent))
+        throw const FormatException('A file shadows a folder');
+    }
   }
 }
 

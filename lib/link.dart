@@ -238,7 +238,6 @@ class Link {
       if (s == RTCDataChannelState.RTCDataChannelOpen && !open) {
         open = true;
         timeout?.cancel();
-        ws?.sink.close();
         status('Verifying devices…');
         events = events.then((_) => hello()).catchError(fail);
       }
@@ -292,6 +291,7 @@ class Link {
   Future<void> handshake(Map data) async {
     if (data['type'] == 'hello' && !_hello) {
       _hello = true;
+      ws?.sink.close();
       peerId = data['key'];
       peerName = data['name'];
       _peerNonce = data['nonce'];

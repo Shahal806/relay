@@ -13,7 +13,9 @@ export default {
  const match=/^\/(room|local)\/(\d{8})\/(host|guest)$/.exec(u.pathname)
  if(!match)return new Response(null,{status:400})
  if(!(await env.ADMISSION.limit({key:ip})).success)return new Response(null,{status:429})
- const id=match[1]==='local'?'local:'+ip:'room:'+match[2]
+ const contact=u.searchParams.get('contact')
+ if(contact&&!/^[a-f0-9]{64}$/.test(contact))return new Response(null,{status:400})
+ const id=match[1]==='local'?(contact?'pair:'+contact:'local:'+ip):'room:'+match[2]
  return env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(req)
  }
 }

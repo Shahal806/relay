@@ -20,6 +20,8 @@ enum Phase {
 }
 
 class Engine {
+  final bool Function(List<Item>)? useBundle;
+  final pending = <String, Item>{};
   final String peer;
   final Future<Part> Function(String) part;
   final Future<void> Function(Map<String, dynamic>) send;
@@ -31,6 +33,7 @@ class Engine {
   final void Function(String) finish;
   final void Function(Object) error;
   Engine({
+    this.useBundle,
     required this.peer,
     required this.part,
     required this.send,
@@ -169,9 +172,17 @@ class Engine {
             'File changed. Select it again to restart.',
           );
         }
-        await complete(current, file);
-        await checkpoint(key, current, -1);
-        await out.remove();
+        pending[key] = current;
+        final archive = useBundle?.call(items) ?? false;
+        if (!archive || index == items.length - 1) {
+          await complete(current, file);
+          for (final entry in pending.entries) {
+            final finished = entry.key == key ? out : await part(entry.key);
+            await finished.remove();
+            await checkpoint(entry.key, entry.value, -1);
+          }
+          pending.clear();
+        }
         sink = null;
         await emit('saved', {'id': current.id});
         if (++index < items.length) {
@@ -283,6 +294,9 @@ class Engine {
 
   void reset(String text) {
     items = [];
+    for (final pick in sources) {
+      releaseSource(pick.file.path);
+    }
     sources = [];
     phase = Phase.idle;
     paused = false;

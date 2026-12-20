@@ -1,7 +1,10 @@
 // Store each committed window independently. A tab crash cannot tear earlier windows.
 (() => {
  let folder, db;
- const urls=new Map();
+ const urls=new Map(), blobs=new Map();
+ function remember(blob){const url=URL.createObjectURL(blob);blobs.set(url,blob);return url}
+ window.relayRelease=url=>{if(blobs.delete(url))URL.revokeObjectURL(url)};
+ window.relaySlice=async(url,start,end)=>new Uint8Array(await blobs.get(url).slice(start,end).arrayBuffer());
  const request=req=>new Promise((resolve,reject)=>{
    req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
  });
@@ -26,7 +29,7 @@
  }
  async function clear(key){
    const [store,done]=txn(true);store.delete(range(key));await done;sizes.set(key,0);
-   if(urls.has(key))URL.revokeObjectURL(urls.get(key));
+   if(urls.has(key))window.relayRelease(urls.get(key));
    urls.delete(key);
  }
  window.relayFiles=async function(op,key,arg,bytes){
@@ -35,7 +38,7 @@
    if(key==='folder')input.webkitdirectory=true;
    input.oncancel=()=>resolve('[]');
    input.onchange=()=>resolve(JSON.stringify([...input.files].map(f=>({
-    url:URL.createObjectURL(f),size:f.size,name:f.webkitRelativePath||f.name
+    url:remember(f),size:f.size,name:f.webkitRelativePath||f.name
    }))));
    input.click();
   });
@@ -58,11 +61,17 @@
    const [store,done]=txn(true);store.add(new Blob([bytes]),[key,offset]);await done;
    sizes.set(key,offset+bytes.length);return '';
   }
+  if(op==='batch'){
+    const entries=[];
+    for(const [id,name] of JSON.parse(arg))entries.push([name,new Blob(await chunks(id))]);
+    const a=document.createElement('a');a.href=URL.createObjectURL(await window.relayZip(entries));a.download='Relay.zip';
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);return 'Relay.zip';
+  }
   const blob=new Blob(await chunks(key));
   if(op==='length')return String(blob.size);
   if(op==='url'){
-    if(urls.has(key))URL.revokeObjectURL(urls.get(key));
-    const url=URL.createObjectURL(blob);urls.set(key,url);return url;
+    if(urls.has(key))window.relayRelease(urls.get(key));
+    const url=remember(blob);urls.set(key,url);return JSON.stringify([url,blob.size]);
   }
   const path=arg.split('/'),name=path.pop();
   if(op==='write'&&folder){

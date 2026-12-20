@@ -43,9 +43,18 @@ jobs:
           if [ "${{ matrix.target }}" = "web" ]; then flags+=(--no-web-resources-cdn); fi
           flutter build ${{ matrix.target }} --release --dart-define="RELAY_URL=$ENDPOINT" "${flags[@]}"
       - if: matrix.target == 'linux'
-        run: tar -czf relay-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+        run: bash packaging/linux.sh
+      - if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item LICENSE build/windows/x64/runner/Release/
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dist/Relay-0.1.0-windows-x64-portable.zip
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging/relay.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer creation failed' }
+          if (!(Test-Path dist/Relay-0.1.0-windows-x64-setup.exe)) { throw 'Missing installer' }
       - uses: actions/upload-artifact@v4
         with:
           name: relay-${{ matrix.target }}
-          path: ${{ matrix.target == 'linux' && 'relay-linux-x64.tar.gz' || matrix.output }}
+          path: ${{ (matrix.target == 'linux' || matrix.target == 'windows') && 'dist/' || matrix.output }}
           if-no-files-found: error

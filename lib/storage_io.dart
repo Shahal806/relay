@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'storage.dart' show Part, Pick;
 import 'core.dart';
 
+void releaseSource(String path) {}
 Future<List<Pick>> chooseFiles(bool folder) async {
   if (folder) {
     final root = await FilePicker.platform.getDirectoryPath();
@@ -74,6 +75,9 @@ Future<Part> partFor(String key) async {
   final root = await getApplicationSupportDirectory();
   return DiskPart(File(p.join(root.path, 'partial', safePath(key))));
 }
+
+Future<String> saveBatch(List<List<String>> files) =>
+    throw UnsupportedError('Browser only');
 
 class DiskPart implements Part {
   final File data;

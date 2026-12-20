@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +12,7 @@ import 'link.dart';
 import 'engine.dart';
 import 'storage.dart';
 
+String launchToken = '';
 String platformName() => kIsWeb
     ? 'Web browser'
     : switch (defaultTargetPlatform) {
@@ -95,8 +97,8 @@ class Session extends ChangeNotifier {
         if (call.method == 'pause') await pause();
         if (call.method == 'cancel') disconnect();
       });
-    if (kIsWeb && Uri.base.fragment.isNotEmpty) {
-      final token = Uri.base.fragment;
+    if (kIsWeb && launchToken.isNotEmpty) {
+      final token = launchToken;
       if (RegExp(r'^\d{8}\.[a-zA-Z0-9_-]{32}$').hasMatch(token)) {
         connect(token);
         return;
@@ -174,11 +176,60 @@ class Session extends ChangeNotifier {
       } else {
         await setupClipboard();
       }
+    } else if (!ready) {
+      discoverPeers();
     }
     change();
   }
 
+  final contacts = <String, WebSocketChannel>{};
+  final availablePeers = <String, String>{};
+  void closeContacts() {
+    for (final socket in contacts.values) {
+      socket.sink.close();
+    }
+    contacts.clear();
+    availablePeers.clear();
+  }
+
   void discoverPeers() {
+    closeContacts();
+    if (!ready && link?.host == true && server.isNotEmpty) {
+      final uri = Uri.parse(server);
+      for (final id
+          in trusted.keys.where((id) => !trusted[id]!.blocked).take(15)) {
+        final keys = [id, identity.id]..sort();
+        final token = sha256.convert(utf8.encode(keys.join('|'))).toString();
+        final socket = contacts[id] = WebSocketChannel.connect(
+          uri.replace(
+            scheme: uri.scheme == 'https' ? 'wss' : 'ws',
+            path: '/local/$number/host',
+            queryParameters: {'contact': token},
+          ),
+        );
+        void drop() {
+          if (contacts[id] == socket) {
+            availablePeers.remove(id);
+            change();
+          }
+        }
+
+        socket.stream.listen(
+          (raw) {
+            if (contacts[id] != socket) return;
+            final codes = List<String>.from(jsonDecode(raw)['codes']);
+            if (codes.isEmpty) {
+              availablePeers.remove(id);
+            } else {
+              availablePeers[id] = codes.first;
+            }
+            change();
+          },
+          onError: (_) => drop(),
+          onDone: drop,
+        );
+      }
+    }
     nearbySocket?.sink.close();
     nearbySocket = null;
     nearby = [];
@@ -214,7 +265,7 @@ class Session extends ChangeNotifier {
     begin(true);
   }
 
-  void connect(String token) {
+  void connect(String token, {String? expected}) {
     var input = token.trim();
     if (input.contains('#')) input = input.split('#').last;
     input = input.replaceAll(RegExp(r'\s'), '');
@@ -229,10 +280,11 @@ class Session extends ChangeNotifier {
     }
     number = bits.first;
     secret = bits.length == 2 ? bits.last : '';
-    begin(false);
+    begin(false, expected: expected);
   }
 
   void clear() {
+    closeContacts();
     invitation?.cancel();
     clipboardTimer?.cancel();
     final old = link;
@@ -254,7 +306,7 @@ class Session extends ChangeNotifier {
     host();
   }
 
-  void begin(bool hosting) {
+  void begin(bool hosting, {String? expected}) {
     clear();
     if (server.isEmpty) {
       setStatus('Set a pairing server in Settings');
@@ -282,6 +334,10 @@ class Session extends ChangeNotifier {
       },
       verifyPeer: (id, title, pin, viaLink) async {
         if (session != link) return;
+        if (expected != null && id != expected)
+          throw const FormatException(
+            'Device identity changed. Pair again manually.',
+          );
         final known = trusted[id];
         if (known?.blocked == true)
           throw const FormatException('Blocked device');
@@ -332,6 +388,7 @@ class Session extends ChangeNotifier {
     discoverPeers();
     engine = Engine(
       peer: l.peerId,
+      useBundle: (items) => kIsWeb && bundle(items, folder != null),
       part: partFor,
       send: l.send,
       chunk: l.chunk,
@@ -368,7 +425,13 @@ class Session extends ChangeNotifier {
         if (['note', 'clipboard', 'link'].contains(i.kind) && i.size <= 65536) {
           await showText(await file.readAsString(), i.kind);
         } else {
-          final out = await engine!.sink!.export(i.path, folder);
+          final e = engine!;
+          final out = kIsWeb && bundle(e.items, folder != null)
+              ? await saveBatch([
+                  for (final entry in e.pending.entries)
+                    [entry.key, entry.value.path],
+                ])
+              : await e.sink!.export(i.path, folder);
           lastResult = out;
           if (i.kind == 'voice') await playVoice(file);
         }

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'home.dart';
+import 'session.dart';
 
 void main() {
+  launchToken = Uri.base.fragment;
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const RelayApp());
 }

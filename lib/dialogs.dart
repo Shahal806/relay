@@ -23,6 +23,73 @@ extension Dialogs on HomeState {
     );
   }
 
+  Future<void> localInvite() async {
+    final addresses = await s.networks();
+    if (!mounted || s.ready) return;
+    if (addresses.isEmpty) {
+      notice('Connect to a private Wi-Fi or Ethernet network first.');
+      return;
+    }
+    final chosen = addresses.length == 1
+        ? addresses.first
+        : await dialog<String>(
+            'Choose a network',
+            (_, close) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                text(
+                  'Pick the address on the network shared by the other device.',
+                  15,
+                  muted,
+                ),
+                gap,
+                for (final address in addresses)
+                  ListTile(
+                    leading: const Icon(Icons.wifi),
+                    title: Text(address),
+                    onTap: () => close(address),
+                  ),
+                TextButton(
+                  onPressed: () => close(null),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            ),
+          );
+    if (chosen != null && mounted) await s.hostLocal(chosen);
+  }
+
+  Future<bool> confirmEndpoint(String origin) async {
+    return await dialog<bool>(
+          'Join through this server?',
+          (_, close) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(origin),
+              gap,
+              text(
+                'This server will see your network address and introduction details for this invitation. Continue only if you trust it. Your default server stays the same.',
+                14,
+                muted,
+              ),
+              gap,
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed: () => close(false),
+                    child: const Text('Cancel'),
+                  ),
+                  action('Join once', Icons.arrow_forward, () => close(true)),
+                ],
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<bool> confirm(String title, String pin, bool secure) async {
     return await dialog<bool>(
           'Pair with $title?',
@@ -275,7 +342,7 @@ extension Dialogs on HomeState {
               controller: url,
               enabled: !s.ready,
               decoration: const InputDecoration(
-                labelText: 'Pairing server',
+                labelText: 'Pairing server (optional)',
                 hintText: 'https://your-worker.workers.dev',
               ),
             ),
@@ -293,8 +360,10 @@ extension Dialogs on HomeState {
             contentPadding: EdgeInsets.zero,
             value: local,
             title: const Text('Nearby discovery'),
-            subtitle: const Text(
-              'Share this code with others on the same public network. Always compare security codes.',
+            subtitle: Text(
+              !kIsWeb && (s.local || s.server.isEmpty)
+                  ? 'Let other Relay apps on Wi-Fi find your active local invitation. Always compare security codes.'
+                  : 'Share this code with others on the same public network. Always compare security codes.',
             ),
             onChanged: (v) => update(() => local = v),
           ),

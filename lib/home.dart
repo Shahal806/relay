@@ -86,6 +86,7 @@ class HomeState extends State<Home> {
   void initState() {
     super.initState();
     s.confirm = confirm;
+    s.confirmEndpoint = confirmEndpoint;
     s.review = review;
     s.notice = notice;
     s.showText = receivedText;
@@ -184,7 +185,8 @@ class HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width;
-    final small = w < 750;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final small = w < 750 || scale > 1.3;
     final destinations = [
       (Icons.swap_horiz_rounded, 'Transfer'),
       (Icons.devices_rounded, 'Devices'),
@@ -224,7 +226,13 @@ class HomeState extends State<Home> {
                           ),
                         ),
                         space,
-                        text('Relay', 25, ink, FontWeight.w800),
+                        Flexible(
+                          flex: small ? 8 : 2,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: text('Relay', 25, ink, FontWeight.w800),
+                          ),
+                        ),
                         const Spacer(),
                         if (!small)
                           for (int i = 0; i < 3; i++)
@@ -325,7 +333,7 @@ class HomeState extends State<Home> {
                                 ],
                               ),
                             )
-                          else if (w < 910) ...[
+                          else if (w < 910 || scale > 1.3) ...[
                             invite(),
                             gap,
                             join(),
@@ -393,9 +401,11 @@ class HomeState extends State<Home> {
                           gap,
                           LayoutBuilder(
                             builder: (context, box) {
-                              final count = box.maxWidth > 880
+                              final count = box.maxWidth / scale < 205
+                                  ? 1
+                                  : box.maxWidth / scale > 880
                                   ? 6
-                                  : box.maxWidth > 460
+                                  : box.maxWidth / scale > 460
                                   ? 3
                                   : 2;
                               return Wrap(
@@ -504,12 +514,52 @@ class HomeState extends State<Home> {
   }
 
   Widget invite() {
+    if (s.server.isEmpty && !s.local && !kIsWeb) {
+      return card(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.wifi_rounded, color: lime),
+                space,
+                Expanded(child: text(s.status, 14, lime, FontWeight.w600)),
+              ],
+            ),
+            const SizedBox(height: 28),
+            text('Share on this network', 25, Colors.white, FontWeight.w700),
+            gap,
+            text(
+              'Create a five-minute invitation for another Relay app on the same Wi-Fi or Ethernet network.',
+              15,
+              const Color(0xffd2e3db),
+            ),
+            const SizedBox(height: 24),
+            action(
+              'Create Wi-Fi invite',
+              Icons.qr_code_rounded,
+              s.initialized ? () => guard(localInvite) : null,
+              bright: true,
+            ),
+            gap,
+            text(
+              'For worldwide sharing, paste a private Relay link or add a pairing server in Settings.',
+              14,
+              const Color(0xffd2e3db),
+            ),
+          ],
+        ),
+        color: ink,
+      );
+    }
     final live = s.status == 'Ready to pair';
     final num = s.number;
     return card(
       Builder(
         builder: (context) {
-          final compact = MediaQuery.sizeOf(context).width < 505;
+          final compact =
+              MediaQuery.sizeOf(context).width < 505 ||
+              MediaQuery.textScalerOf(context).scale(14) > 18;
           final qr = Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -549,7 +599,9 @@ class HomeState extends State<Home> {
               ),
               const SizedBox(height: 8),
               text(
-                'Scan or enter this code on the other device.',
+                s.local
+                    ? 'On Wi-Fi, scan in Relay or enter ${s.link!.server.host}/$num'
+                    : 'Scan or enter this code on the other device.',
                 14,
                 const Color(0xffd2e3db),
               ),
@@ -621,10 +673,16 @@ class HomeState extends State<Home> {
                 )
               else
                 action(
-                  s.server.isEmpty ? 'Settings' : 'Try again',
+                  s.local
+                      ? 'Stop Wi-Fi invite'
+                      : s.server.isEmpty
+                      ? 'Settings'
+                      : 'Try again',
                   Icons.settings_outlined,
                   s.initialized
-                      ? () => s.server.isEmpty ? guard(settings) : s.host()
+                      ? () => s.server.isEmpty && !s.local
+                            ? guard(settings)
+                            : s.host()
                       : null,
                   bright: true,
                 ),
@@ -678,15 +736,27 @@ class HomeState extends State<Home> {
           ],
         ),
         const Divider(height: 36, color: line),
+        if (!kIsWeb && (s.server.isEmpty || s.local))
+          TextButton.icon(
+            icon: const Icon(Icons.radar_rounded),
+            label: Text(s.looking ? 'Searching…' : 'Find devices on Wi-Fi'),
+            onPressed: s.looking ? null : s.searchLocal,
+          ),
+        if (!kIsWeb && s.server.isNotEmpty && !s.local)
+          TextButton.icon(
+            icon: const Icon(Icons.wifi),
+            label: const Text('Create Wi-Fi invite'),
+            onPressed: () => guard(localInvite),
+          ),
         if (!s.discover)
           TextButton.icon(
             onPressed: s.initialized ? () => guard(settings) : null,
             icon: const Icon(Icons.radar_rounded),
             label: const Text('Enable nearby discovery'),
           )
-        else if (s.nearby.isEmpty)
-          text('Looking for nearby devices…', 14, muted)
-        else
+        else if (s.nearby.isEmpty && s.server.isNotEmpty && !s.local)
+          text('Looking for nearby devices…', 14, muted),
+        if (s.nearby.isNotEmpty)
           Wrap(
             spacing: 6,
             children: [

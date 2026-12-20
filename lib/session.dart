@@ -9,6 +9,8 @@ import 'package:cross_file/cross_file.dart';
 import 'core.dart';
 import 'identity.dart';
 import 'link.dart';
+import 'invite.dart';
+import 'lan_io.dart' if (dart.library.js_interop) 'lan_web.dart';
 import 'engine.dart';
 import 'storage.dart';
 
@@ -68,7 +70,9 @@ class Session extends ChangeNotifier {
   late Future<void> Function(String, String) showText;
   late Future<void> Function(XFile) playVoice;
   late void Function(String) notice;
-  String get url => '$server/#$number.$secret';
+  String get url => local
+      ? 'relay://${link!.server.host}/$number.$secret'
+      : '$server/#$number.$secret';
   Trust? get trust => trusted[link?.peerId];
   bool get paused => engine?.paused == true;
   bool get busy => engine?.busy == true;
@@ -130,15 +134,19 @@ class Session extends ChangeNotifier {
     bool visible,
   ) async {
     final u = Uri.tryParse(endpoint);
-    if (u == null ||
-        u.host.isEmpty ||
-        u.userInfo.isNotEmpty ||
-        !(u.scheme == 'https' ||
-            (u.scheme == 'http' &&
-                ['localhost', '127.0.0.1'].contains(u.host))))
+    if (endpoint.isNotEmpty &&
+        (u == null ||
+            u.host.isEmpty ||
+            u.userInfo.isNotEmpty ||
+            !(u.scheme == 'https' ||
+                (u.scheme == 'http' &&
+                    ['localhost', '127.0.0.1'].contains(u.host)))))
       throw const FormatException('Enter a secure HTTPS pairing address');
-    final refresh = server != u.origin || name != device;
-    server = u.origin;
+    final next = endpoint.isEmpty ? '' : u!.origin;
+    final refresh =
+        server != next || name != device || local && discover != visible;
+    final previousLocal = local ? link?.server.host : null;
+    server = next;
     name = device.isEmpty ? platformName() : device;
     days = keep;
     discover = visible;
@@ -148,7 +156,11 @@ class Session extends ChangeNotifier {
     await prefs.setBool('nearby', discover);
     await cleanup();
     if (refresh && !ready) {
-      host();
+      if (previousLocal != null && next.isEmpty) {
+        await hostLocal(previousLocal);
+      } else {
+        host();
+      }
     } else {
       discoverPeers();
       change();
@@ -221,6 +233,10 @@ class Session extends ChangeNotifier {
 
   void discoverPeers() {
     closeContacts();
+    if (local || server.isEmpty) {
+      if (discover && !ready) searchLocal();
+      return;
+    }
     if (!ready && link?.host == true && server.isNotEmpty) {
       final uri = Uri.parse(server);
       for (final id
@@ -292,25 +308,108 @@ class Session extends ChangeNotifier {
     begin(true);
   }
 
-  void connect(String token, {String? expected}) {
-    var input = token.trim();
-    if (input.contains('#')) input = input.split('#').last;
-    input = input.replaceAll(RegExp(r'\s'), '');
-    if (!RegExp(r'^\d{8}(\.[a-zA-Z0-9_-]{32})?$').hasMatch(input)) {
-      notice('Enter the eight-digit code or a Relay link');
-      return;
+  LanRoom? room;
+  int epoch = 0;
+  bool get local => link?.local == true;
+  bool looking = false;
+  late Future<bool> Function(String) confirmEndpoint;
+
+  Future<void> hostLocal(String address) async {
+    if (!initialized || kIsWeb || ready) return;
+    clear();
+    final attempt = epoch;
+    number = code();
+    secret = randomId();
+    setStatus('Starting Wi-Fi invitation…');
+    try {
+      final active = await LanRoom.open(number, address, discover);
+      if (!alive || attempt != epoch) {
+        await active.close();
+        return;
+      }
+      begin(
+        true,
+        endpoint: active.endpoint,
+        localRoom: active,
+        localOnly: true,
+      );
+    } catch (_) {
+      if (attempt == epoch)
+        setStatus('Wi-Fi unavailable. Choose a different network or retry.');
     }
-    final bits = input.split('.');
-    if (bits.first == number && link?.host == true) {
-      notice('Enter the other device’s code');
-      return;
+  }
+
+  Future<List<String>> networks() => lanAddresses();
+
+  Future<void> searchLocal() async {
+    if (looking || ready || kIsWeb) return;
+    final attempt = epoch;
+    looking = true;
+    change();
+    try {
+      final found = await findLan();
+      if (!alive || epoch != attempt) return;
+      nearby = found.where((n) => !n.endsWith('/$number')).toList();
+      if (nearby.isEmpty)
+        notice(
+          'No devices found. Try a QR code or paste the Wi-Fi address and code.',
+        );
+    } catch (_) {
+      notice('Discovery unavailable. Scan the QR code instead.');
+    } finally {
+      looking = false;
+      change();
     }
-    number = bits.first;
-    secret = bits.length == 2 ? bits.last : '';
-    begin(false, expected: expected);
+  }
+
+  Future<void> connect(String token, {String? expected}) async {
+    if (ready || !initialized) return;
+    final attempt = epoch;
+    try {
+      var invite = Invitation.read(token);
+      if (invite.number == number && link?.host == true) {
+        notice('Enter the other device’s code');
+        return;
+      }
+      if (!kIsWeb && invite.endpoint == null && (server.isEmpty || local)) {
+        notice('Looking for the code on Wi-Fi…');
+        final results = await findLan(invite.number);
+        if (!alive || epoch != attempt) return;
+        if (results.length != 1) {
+          notice(
+            'Could not find a unique device. Scan its QR or paste address/code.',
+          );
+          return;
+        }
+        invite = Invitation.read(results.single);
+      }
+      if (kIsWeb && invite.local) {
+        notice('Open this Wi-Fi invitation in an installed Relay app.');
+        return;
+      }
+      final uri = invite.endpoint;
+      if (uri != null && !invite.local && uri.origin != server) {
+        if (kIsWeb) {
+          notice('Open this link in a new tab on its own Relay site.');
+          return;
+        }
+        if (uri.scheme != 'https' || !await confirmEndpoint(uri.origin)) return;
+      }
+      if (!alive || attempt != epoch || ready) return;
+      number = invite.number;
+      secret = invite.secret;
+      begin(false, expected: expected, endpoint: uri, localOnly: invite.local);
+    } on FormatException catch (e) {
+      notice(e.message);
+    } catch (_) {
+      notice('Could not join. Check the invitation and try again.');
+    }
   }
 
   void clear() {
+    epoch++;
+    room?.close();
+    room = null;
     closeContacts();
     invitation?.cancel();
     clipboardTimer?.cancel();
@@ -333,15 +432,24 @@ class Session extends ChangeNotifier {
     host();
   }
 
-  void begin(bool hosting, {String? expected}) {
+  void begin(
+    bool hosting, {
+    String? expected,
+    Uri? endpoint,
+    LanRoom? localRoom,
+    bool localOnly = false,
+  }) {
     clear();
-    if (server.isEmpty) {
-      setStatus('Set a pairing server in Settings');
+    room = localRoom;
+    if (server.isEmpty && endpoint == null) {
+      setStatus('Ready for Wi-Fi sharing');
+      if (discover) searchLocal();
       return;
     }
     late Link session;
     session = Link(
-      server: Uri.parse(server),
+      server: endpoint ?? Uri.parse(server),
+      local: localOnly,
       identity: identity,
       number: number,
       secret: secret,
@@ -403,7 +511,7 @@ class Session extends ChangeNotifier {
     link = session;
     session.start();
     if (hosting)
-      invitation = Timer(const Duration(minutes: 5), () {
+      invitation = Timer(const Duration(minutes: 4, seconds: 55), () {
         if (alive && link == session && !session.open) host();
       });
     change();
@@ -477,7 +585,13 @@ class Session extends ChangeNotifier {
       },
       error: l.fail,
     );
-    setStatus(l.relay ? 'Forwarded · Turnix' : 'Direct connection');
+    setStatus(
+      l.relay
+          ? 'Forwarded · Turnix'
+          : l.local
+          ? 'Direct · Wi-Fi'
+          : 'Direct connection',
+    );
     setupClipboard();
   }
 

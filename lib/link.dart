@@ -40,7 +40,7 @@ class Link {
   final Uri server;
   final Identity identity;
   final String number, secret, name;
-  final bool host;
+  final bool host, local;
   final void Function(String) status;
   final Future<void> Function(String, String, String, bool) verifyPeer;
   final Future<void> Function(Map<String, dynamic>) message;
@@ -53,6 +53,7 @@ class Link {
     required this.secret,
     required this.name,
     required this.host,
+    this.local = false,
     required this.status,
     required this.verifyPeer,
     required this.message,
@@ -96,6 +97,16 @@ class Link {
         fragment: null,
       ),
     );
+    socket.ready.catchError((Object e) {
+      if (!open)
+        fail(
+          FormatException(
+            local
+                ? 'Cannot reach this device on Wi-Fi. Check the address and try again.'
+                : 'Pairing unavailable. Check your network or request a new code.',
+          ),
+        );
+    });
     socket.stream.listen(
       (raw) {
         serial = serial
@@ -204,7 +215,9 @@ class Link {
     await old?.close();
     await old?.dispose();
     final p = await createPeerConnection({
-      'iceServers': servers.isEmpty
+      'iceServers': local
+          ? []
+          : servers.isEmpty
           ? [
               {'urls': 'stun:stun.turnix.io:3478'},
             ]
@@ -255,6 +268,14 @@ class Link {
     timeout?.cancel();
     timeout = Timer(Duration(seconds: relay ? 24 : 14), () {
       if (open || closed) return;
+      if (local) {
+        fail(
+          const FormatException(
+            'Wi-Fi pairing timed out. Check the network and firewall.',
+          ),
+        );
+        return;
+      }
       if (host && !relay) {
         gate.fallback();
         relay = true;

@@ -10,6 +10,12 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private val folders by lazy { FolderAccess(this) }
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!folders.handle(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
     private var asked = false
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
@@ -19,6 +25,7 @@ class MainActivity : FlutterActivity() {
             try {
                 val service = Intent(this,TransferService::class.java)
                 when(call.method) {
+                    "pickTree", "destination" -> folders.choose(call.method == "pickTree", result)
                     "space" -> result.success(filesDir.usableSpace)
                     "stop" -> {stopService(service);result.success(null)}
                     "progress" -> {
@@ -36,7 +43,8 @@ class MainActivity : FlutterActivity() {
                         val src=File(call.argument<String>("file")!!)
                         Thread {
                             try {
-                                val out=saveFile(src,path)
+                                val target = call.argument<String>("folder")
+                                val out = if (target == null) saveFile(src, path) else folders.export(src, path, target)
                                 runOnUiThread{result.success(out)}
                             } catch(e:Exception){runOnUiThread{result.error("save",e.message,null)}}
                         }.start()
@@ -56,7 +64,7 @@ class MainActivity : FlutterActivity() {
             var out=File(base,name)
             var n=1
             while(!out.createNewFile())out=File(base,"${n++}-$name")
-            src.inputStream().use{input->out.outputStream().use{input.copyTo(it)}}
+            try { src.inputStream().use{input->out.outputStream().use{input.copyTo(it)}} } catch(e:Exception){out.delete();throw e}
             return out.path
         }
         val fields=ContentValues().apply{
@@ -66,10 +74,10 @@ class MainActivity : FlutterActivity() {
         }
         val uri=checkNotNull(contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,fields))
         try{
-            checkNotNull(contentResolver.openOutputStream(uri)).use{out->src.inputStream().use{it.copyTo(out)}}
+            folders.write(src,uri)
             fields.clear();fields.put(MediaStore.MediaColumns.IS_PENDING,0)
-            contentResolver.update(uri,fields,null,null)
-            return "Downloads/Relay/$path"
+            check(contentResolver.update(uri,fields,null,null) == 1)
+            return listOf("Downloads/Relay",parent,folders.displayName(uri,name)).filter{it.isNotEmpty()}.joinToString("/")
         }catch(e:Exception){contentResolver.delete(uri,null,null);throw e}
     }
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {

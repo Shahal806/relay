@@ -55,7 +55,7 @@ void main() {
         a = create(true);
         b = create(false);
         await a.start([
-          (path: 'ignore', file: XFile.fromData(Uint8List(0))),
+          (path: 'ignore', file: XFile.fromData(Uint8List(8 * 1024 * 1024))),
           (path: 'sample', file: src),
         ]);
         await done.future.timeout(const Duration(seconds: 15));

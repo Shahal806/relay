@@ -91,6 +91,10 @@ class Engine {
       await emit('offer', {'items': list});
     } catch (_) {
       phase = Phase.idle;
+      for (final p in sources) {
+        releaseSource(p.file.path);
+      }
+      sources = [];
       rethrow;
     }
   }
@@ -259,6 +263,9 @@ class Engine {
     final item = current;
     progress('Sending ${item.path}', offset, item.size);
     if (offset == item.size) {
+      if (!await matchesSource(sources[item.id].file, item))
+        throw const FormatException("Source changed. Select the file again.");
+      if (stopped) return;
       phase = Phase.done;
       await emit('end');
       return;
@@ -290,6 +297,10 @@ class Engine {
   Future<void> stop() async {
     stopped = true;
     await sink?.flush();
+    for (final p in sources) {
+      releaseSource(p.file.path);
+    }
+    sources = [];
   }
 
   void reset(String text) {

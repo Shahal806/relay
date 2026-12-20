@@ -3,6 +3,7 @@ import 'package:cross_file/cross_file.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:math';
+import 'core.dart';
 export 'storage_io.dart' if (dart.library.js_interop) 'storage_web.dart';
 
 abstract class Part {
@@ -28,4 +29,8 @@ Stream<Uint8List> readBlocks(XFile file, [int start = 0, int? end]) async* {
 
 Future<String> hashFile(XFile file, [int? end]) async =>
     (await sha256.bind(readBlocks(file, 0, end)).first).toString();
+Future<bool> matchesSource(XFile file, Item item) async =>
+    await file.length() == item.size &&
+    await hashFile(file) == item.digest &&
+    await file.length() == item.size;
 typedef Pick = ({String path, XFile file});

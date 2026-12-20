@@ -26,7 +26,7 @@ Package: relay-share
 Version: 0.1.0
 Architecture: amd64
 Maintainer: Relay contributors <Shahal806@users.noreply.github.com>
-Depends: libgtk-3-0, libsecret-1-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, libpulse0, libstdc++6, libasound2t64 | libasound2, libx11-6
+Depends: libgtk-3-0, libsecret-1-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, libpulse0, pulseaudio-utils, ffmpeg, libstdc++6, libasound2t64 | libasound2, libx11-6
 Recommends: gstreamer1.0-plugins-good, gstreamer1.0-libav, zenity
 Description: Relay cross-platform device sharing
 EOF

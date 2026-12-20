@@ -150,7 +150,9 @@ extension Dialogs on HomeState {
                 TextButton.icon(
                   icon: const Icon(Icons.folder_open),
                   label: Text(
-                    s.folder ??
+                    (android && s.folder != null
+                            ? 'Selected folder · Change'
+                            : s.folder) ??
                         (kIsWeb
                             ? 'Browser downloads · Change'
                             : 'Downloads / Relay · Change'),
@@ -453,8 +455,8 @@ extension Dialogs on HomeState {
 
   Future<void> voice() async {
     final recorder = AudioRecorder();
-    bool recording = false;
-    String? path;
+    bool recording = false, keep = false;
+    String? path, temporary;
     final player = AudioPlayer();
     try {
       final result = await dialog<bool>(
@@ -491,7 +493,7 @@ extension Dialogs on HomeState {
                                 ? AudioEncoder.opus
                                 : AudioEncoder.aacLc,
                           ),
-                          path: await tempAudio(),
+                          path: temporary = await tempAudio(),
                         );
                         recording = true;
                       }
@@ -524,11 +526,15 @@ extension Dialogs on HomeState {
       if (result == true && path != null) {
         final name = kIsWeb ? 'Voice.webm' : 'Voice.m4a';
         await stage([(file: XFile(path!, name: name), path: name)], 'voice');
+        keep = true;
       }
     } finally {
       if (recording) await recorder.cancel();
       await recorder.dispose();
       await player.dispose();
+      if (!keep && path != null) await releaseSource(path!);
+      if (temporary != null && (!keep || temporary != path))
+        await releaseSource(temporary!);
     }
   }
 

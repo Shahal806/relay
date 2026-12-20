@@ -8,8 +8,45 @@ import 'package:flutter/services.dart';
 import 'storage.dart' show Part, Pick;
 import 'core.dart';
 
-void releaseSource(String path) {}
+const _platform = MethodChannel('relay/background');
+// Only temporary copies created by Relay are eligible for deletion.
+final _staged = <String>{};
+String ownSource(String path) {
+  _staged.add(path);
+  return path;
+}
+
+Future<void> releaseSource(String path) async {
+  if (!_staged.remove(path)) return;
+  try {
+    await File(path).delete();
+  } on FileSystemException {
+    // The OS may already have cleared a cache file.
+  }
+}
+
 Future<List<Pick>> chooseFiles(bool folder) async {
+  if (folder && Platform.isAndroid) {
+    final files = await _platform.invokeListMethod<dynamic>('pickTree') ?? [];
+    final picks = <Pick>[
+      for (final item in files)
+        (
+          file: XFile(ownSource(item['file'] as String)),
+          path: item['path'] as String,
+        ),
+    ];
+    try {
+      for (final pick in picks) {
+        safePath(pick.path);
+      }
+    } catch (_) {
+      for (final pick in picks) {
+        await releaseSource(pick.file.path);
+      }
+      rethrow;
+    }
+    return picks;
+  }
   if (folder) {
     final root = await FilePicker.platform.getDirectoryPath();
     if (root == null) return [];
@@ -37,9 +74,12 @@ Future<List<Pick>> chooseFiles(bool folder) async {
   ];
 }
 
-Future<String?> destination() => FilePicker.platform.getDirectoryPath();
-Future<String> tempAudio() async =>
-    p.join((await getTemporaryDirectory()).path, 'relay-${randomId()}.m4a');
+Future<String?> destination() => Platform.isAndroid
+    ? _platform.invokeMethod<String>('destination')
+    : FilePicker.platform.getDirectoryPath();
+Future<String> tempAudio() async => ownSource(
+  p.join((await getTemporaryDirectory()).path, 'relay-${randomId()}.m4a'),
+);
 Future<int?> available(String? folder) async {
   try {
     if (Platform.isAndroid)
@@ -78,6 +118,9 @@ Future<Part> partFor(String key) async {
 
 Future<String> saveBatch(List<List<String>> files) =>
     throw UnsupportedError('Browser only');
+
+Future<Map<String, String>> downloadEntries() async => {};
+Future<void> manageDownload(String id, bool dismiss) async {}
 
 class DiskPart implements Part {
   final File data;
@@ -125,10 +168,14 @@ class DiskPart implements Part {
   @override
   Future<String> export(String relative, String? folder) async {
     safePath(relative);
-    if (Platform.isAndroid && folder == null) {
+    if (Platform.isAndroid) {
       return (await const MethodChannel(
         'relay/background',
-      ).invokeMethod<String>('export', {'file': data.path, 'path': relative}))!;
+      ).invokeMethod<String>('export', {
+        'file': data.path,
+        'path': relative,
+        'folder': folder,
+      }))!;
     }
     final root =
         folder ??

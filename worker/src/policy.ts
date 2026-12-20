@@ -6,11 +6,13 @@ export function limit(count:number,max:number){return count<max}
 export function parse(raw:string){
  if(raw.length>65536)return null
  try{
- const {type,sdp,candidate,mid,index}=JSON.parse(raw)
- if((type==='offer'||type==='answer')&&typeof sdp==='string')return {type,sdp}
+ const {type,sdp,candidate,mid,index,generation=0}=JSON.parse(raw)
+ if(generation!==0&&generation!==1)return null
+ const route=generation===1?{generation:1}:{}
+ if((type==='offer'||type==='answer')&&typeof sdp==='string')return {type,sdp,...route}
  if(type==='ice'&&typeof candidate==='string'&&candidate.length<4096&&
- (mid===null||typeof mid==='string')&&Number.isInteger(index))return {type,candidate,mid,index}
- if(type==='retry'||type==='turn'||type==='ready')return {type}
+ (mid===null||typeof mid==='string')&&Number.isInteger(index))return {type,candidate,mid,index,...route}
+ if(type==='retry'||type==='turn'||type==='ready')return {type,...route}
  }catch{}
  return null
 }

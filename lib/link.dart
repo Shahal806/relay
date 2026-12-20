@@ -14,7 +14,29 @@ String fingerprint(String sdp) {
   return m[1]!.toUpperCase();
 }
 
+/// Send one offer per route, even if the guest gets credentials first.
+class RouteGate {
+  int route = 0;
+  bool _local = false, _peer = false, _offered = false;
+  bool arrive({required bool local, required int route}) {
+    if (route != this.route || _offered) return false;
+    if (local) {
+      _local = true;
+    } else {
+      _peer = true;
+    }
+    _offered = _local && _peer;
+    return _offered;
+  }
+
+  void fallback() {
+    route = 1;
+    _local = _peer = _offered = false;
+  }
+}
+
 class Link {
+  final gate = RouteGate();
   final Uri server;
   final Identity identity;
   final String number, secret, name;
@@ -97,10 +119,14 @@ class Link {
   }
 
   void tell(Map data) {
-    if (!closed) ws?.sink.add(jsonEncode(data));
+    if (!closed)
+      ws?.sink.add(jsonEncode({...data, if (relay) 'generation': 1}));
   }
 
   Future<void> signal(Map data) async {
+    if (const ['ready', 'offer', 'answer', 'ice'].contains(data['type']) &&
+        (data['generation'] ?? 0) != gate.route)
+      return;
     switch (data['type']) {
       case 'waiting':
         status('Ready to pair');
@@ -110,13 +136,15 @@ class Link {
         await init([]);
         break;
       case 'retry':
-        if (!relay && !open) {
+        if (!host && !relay && !open) {
+          gate.fallback();
           relay = true;
           status('Checking forwarding…');
           tell({'type': 'turn'});
         }
         break;
       case 'servers':
+        if (!relay || gate._local) return;
         final servers = data['iceServers'] as List;
         if (servers.isEmpty)
           throw const FormatException(
@@ -126,7 +154,7 @@ class Link {
         await init(servers);
         break;
       case 'ready':
-        if (host) await offer();
+        if (host && gate.arrive(local: false, route: gate.route)) await offer();
         break;
       case 'offer':
       case 'answer':
@@ -167,6 +195,7 @@ class Link {
   }
 
   Future<void> init(List servers) async {
+    final route = gate.route;
     final old = pc;
     pc = null;
     dc = null;
@@ -188,7 +217,10 @@ class Link {
     }
     pc = p;
     p.onIceCandidate = (c) {
-      if (pc == p && !open && c.candidate?.isNotEmpty == true)
+      if (route == gate.route &&
+          pc == p &&
+          !open &&
+          c.candidate?.isNotEmpty == true)
         tell({
           'type': 'ice',
           'candidate': c.candidate,
@@ -211,10 +243,12 @@ class Link {
             ..ordered = true
             ..binaryType = 'arraybuffer',
         ),
+        route,
       );
+      if (gate.arrive(local: true, route: route)) await offer();
     } else {
       p.onDataChannel = (c) {
-        if (pc == p) attach(c);
+        if (pc == p && route == gate.route) attach(c, route);
       };
       tell({'type': 'ready'});
     }
@@ -222,6 +256,7 @@ class Link {
     timeout = Timer(Duration(seconds: relay ? 24 : 14), () {
       if (open || closed) return;
       if (host && !relay) {
+        gate.fallback();
         relay = true;
         status('Checking forwarding…');
         tell({'type': 'retry'});
@@ -231,10 +266,10 @@ class Link {
     });
   }
 
-  void attach(RTCDataChannel c) {
+  void attach(RTCDataChannel c, int route) {
     dc = c;
     void onState(RTCDataChannelState s) {
-      if (dc != c || closed) return;
+      if (route != gate.route || dc != c || closed) return;
       if (s == RTCDataChannelState.RTCDataChannelOpen && !open) {
         open = true;
         timeout?.cancel();
@@ -247,7 +282,7 @@ class Link {
 
     c.onDataChannelState = onState;
     c.onMessage = (m) {
-      if (dc != c || closed) return;
+      if (route != gate.route || dc != c || closed) return;
       events = events
           .then((_) async {
             if (closed) return;

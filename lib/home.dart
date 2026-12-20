@@ -104,6 +104,7 @@ class HomeState extends State<Home> {
 
   @override
   void dispose() {
+    clearSelection();
     input.dispose();
     s.dispose();
     super.dispose();
@@ -136,12 +137,26 @@ class HomeState extends State<Home> {
   }
 
   Future<void> stage(List<Pick> files, String type) async {
-    if (files.isEmpty || !mounted) return;
+    if (files.isEmpty) return;
+    if (!mounted) {
+      for (final pick in files) {
+        await releaseSource(pick.file.path);
+      }
+      return;
+    }
+    clearSelection();
     setState(() {
       queued = files;
       kind = type;
       tab = 0;
     });
+  }
+
+  void clearSelection() {
+    for (final pick in queued) {
+      releaseSource(pick.file.path);
+    }
+    queued = [];
   }
 
   Future<void> choose(int index) async {
@@ -365,8 +380,7 @@ class HomeState extends State<Home> {
                                   ),
                                   IconButton(
                                     tooltip: 'Clear selection',
-                                    onPressed: () =>
-                                        setState(() => queued = []),
+                                    onPressed: () => setState(clearSelection),
                                     icon: const Icon(Icons.close),
                                   ),
                                 ],
@@ -749,10 +763,15 @@ class HomeState extends State<Home> {
             ],
           ),
         ],
+        if (s.downloads.isNotEmpty)
+          TextButton(
+            onPressed: () => setState(() => tab = 2),
+            child: text('Download again in Storage', 14, lime),
+          ),
         if (s.lastResult.isNotEmpty) ...[
           gap,
           SelectableText(
-            'Received · ${s.lastResult}',
+            'Verified · ${s.lastResult}',
             style: const TextStyle(color: Colors.white),
           ),
         ],
@@ -828,6 +847,34 @@ class HomeState extends State<Home> {
         ),
       ),
       gap,
+      if (s.downloads.isNotEmpty) ...[
+        text('Verified downloads', 18, ink, FontWeight.bold),
+        gap,
+        text(
+          'Save again before closing this tab. Dismiss removes only the temporary copy.',
+          14,
+          muted,
+        ),
+        for (final d in s.downloads.entries)
+          ListTile(
+            title: Text(d.value),
+            trailing: Wrap(
+              children: [
+                IconButton(
+                  tooltip: 'Download again',
+                  icon: const Icon(Icons.download),
+                  onPressed: () => guard(() => s.download(d.key, false)),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => guard(() => s.download(d.key, true)),
+                ),
+              ],
+            ),
+          ),
+        gap,
+      ],
       if (s.saved.isEmpty) text('No incomplete transfers', 16, muted),
       for (final e in s.saved.entries)
         ListTile(

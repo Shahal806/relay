@@ -128,6 +128,15 @@ Uint8List pack(int id, int offset, Uint8List bytes) {
 bool expired(int last, int now, int days, bool active) =>
     !active && now - last >= days * 86400000;
 
+Map<String, Trust> restoreGrants(Map records, String? owner, String localId) {
+  final result = <String, Trust>{};
+  for (final e in records.entries) {
+    final t = Trust.read(e.value);
+    if (t.blocked || owner == localId) result[e.key] = t;
+  }
+  return result;
+}
+
 class Trust {
   final bool files, clipboard, blocked;
   final String name;

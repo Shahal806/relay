@@ -3,7 +3,7 @@
  let folder, db;
  const urls=new Map(), blobs=new Map();
  function remember(blob){const url=URL.createObjectURL(blob);blobs.set(url,blob);return url}
- window.relayRelease=url=>{if(blobs.delete(url))URL.revokeObjectURL(url)};
+ window.relayRelease=url=>{blobs.delete(url);if(url.startsWith('blob:'))URL.revokeObjectURL(url)};
  window.relaySlice=async(url,start,end)=>new Uint8Array(await blobs.get(url).slice(start,end).arrayBuffer());
  const request=req=>new Promise((resolve,reject)=>{
    req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
@@ -21,6 +21,22 @@
    })];
  }
  const range=key=>IDBKeyRange.bound([key,0],[key,Number.MAX_SAFE_INTEGER]);
+ const downloads=new Map();
+ function download(id){
+   const entry=downloads.get(id);if(!entry)throw Error('Download no longer available');
+   const a=document.createElement('a');a.href=entry.url;a.download=entry.name;a.click();
+   return entry.name;
+ }
+ function keep(blob,name){
+   const id=crypto.randomUUID();
+   downloads.set(id,{name,url:URL.createObjectURL(blob)});
+   return download(id);
+ }
+ function snapshot(key){
+   const file=blobs.get(urls.get(key));
+   if(!file)throw Error('Verified file unavailable. Resume this transfer.');
+   return file;
+ }
  const sizes=new Map();
  async function chunks(key){
     const [store,done]=txn();
@@ -33,6 +49,9 @@
    urls.delete(key);
  }
  window.relayFiles=async function(op,key,arg,bytes){
+  if(op==='downloads')return JSON.stringify([...downloads].map(([id,f])=>[id,f.name]));
+  if(op==='again')return download(key);
+  if(op==='dismiss'){const item=downloads.get(key);if(item)URL.revokeObjectURL(item.url);downloads.delete(key);return ''}
   if(op==='pick')return new Promise(resolve=>{
    const input=document.createElement('input');input.type='file';input.multiple=true;
    if(key==='folder')input.webkitdirectory=true;
@@ -46,7 +65,7 @@
    try{const {usage,quota}=await navigator.storage.estimate();return String(quota-usage)}catch{return ''}
   }
   if(op==='directory'){
-   if(!window.showDirectoryPicker)return '';
+   if(!window.showDirectoryPicker||!navigator.locks)return '';
    try{folder=await showDirectoryPicker({mode:'readwrite'});return 'ok'}catch{return ''}
   }
   await open();
@@ -63,11 +82,10 @@
   }
   if(op==='batch'){
     const entries=[];
-    for(const [id,name] of JSON.parse(arg))entries.push([name,new Blob(await chunks(id))]);
-    const a=document.createElement('a');a.href=URL.createObjectURL(await window.relayZip(entries));a.download='Relay.zip';
-    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);return 'Relay.zip';
+    for(const [id,name] of JSON.parse(arg))entries.push([name,snapshot(id)]);
+    return keep(await window.relayZip(entries),'Relay.zip');
   }
-  const blob=new Blob(await chunks(key));
+  const blob=(op==='write'||op==='save')?snapshot(key):new Blob(await chunks(key));
   if(op==='length')return String(blob.size);
   if(op==='url'){
     if(urls.has(key))window.relayRelease(urls.get(key));
@@ -75,7 +93,9 @@
   }
   const path=arg.split('/'),name=path.pop();
   if(op==='write'&&folder){
-    let dir=folder;
+    const root=folder;
+    return navigator.locks.request('relay-directory-write',async()=>{
+    let dir=root;
     for(const piece of path)dir=await dir.getDirectoryHandle(piece,{create:true});
     let leaf=name;
     for(let i=1;;i++){
@@ -85,8 +105,8 @@
     const file=await dir.getFileHandle(leaf,{create:true});
     await blob.stream().pipeTo(await file.createWritable());
     return leaf;
+    });
   }
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
-  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);return name;
+  return keep(blob,name);
  }
 })();

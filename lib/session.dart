@@ -48,6 +48,15 @@ class Session extends ChangeNotifier {
   List<String> nearby = [];
   Map<String, Trust> trusted = {};
   Map<String, dynamic> saved = {};
+  Map<String, String> downloads = {};
+  Future<void> download(String id, bool dismiss) async {
+    await manageDownload(id, dismiss);
+    downloads = await downloadEntries();
+    change();
+  }
+
+  bool activePart(String key) =>
+      busy && (engine?.key == key || engine?.pending.containsKey(key) == true);
   WebSocketChannel? nearbySocket;
   Link? link;
   Engine? engine;
@@ -85,9 +94,16 @@ class Session extends ChangeNotifier {
     days = prefs.getInt('days') ?? 7;
     discover = prefs.getBool('nearby') ?? false;
     final records = jsonDecode(prefs.getString('trust') ?? '{}') as Map;
-    for (final e in records.entries) {
-      trusted[e.key] = Trust.read(e.value);
-    }
+    trusted = restoreGrants(
+      records,
+      prefs.getString('trustOwner'),
+      identity.id,
+    );
+    await prefs.setString(
+      'trust',
+      jsonEncode(trusted.map((k, v) => MapEntry(k, v.json))),
+    );
+    await prefs.setString('trustOwner', identity.id);
     saved = jsonDecode(prefs.getString('saved') ?? '{}');
     initialized = true;
     await cleanup();
@@ -146,21 +162,32 @@ class Session extends ChangeNotifier {
         record['changed'],
         DateTime.now().millisecondsSinceEpoch,
         days,
-        busy && engine?.key == key,
+        activePart(key),
       ))
         await remove(key);
     }
   }
 
   Future<void> remove(String key) async {
-    if (busy && engine?.key == key) return;
+    if (activePart(key)) return;
     await (await partFor(key)).remove();
     saved.remove(key);
     await prefs.setString('saved', jsonEncode(saved));
     change();
   }
 
+  Future<void> refreshTrust() async {
+    if (!kIsWeb) return;
+    await prefs.reload();
+    trusted = restoreGrants(
+      jsonDecode(prefs.getString('trust') ?? '{}'),
+      prefs.getString('trustOwner'),
+      identity.id,
+    );
+  }
+
   Future<void> saveTrust(String id, Trust? value) async {
+    await refreshTrust();
     if (value == null) {
       trusted.remove(id);
     } else {
@@ -338,6 +365,7 @@ class Session extends ChangeNotifier {
           throw const FormatException(
             'Device identity changed. Pair again manually.',
           );
+        await refreshTrust();
         final known = trusted[id];
         if (known?.blocked == true)
           throw const FormatException('Blocked device');
@@ -345,7 +373,7 @@ class Session extends ChangeNotifier {
           throw const FormatException('Pairing declined');
         if (session != link) return;
         accepted = true;
-        setStatus('Waiting for the other device…');
+        setStatus('Compare $pin on the other device');
         await session.send({'type': 'verified'});
         paired(session);
       },
@@ -402,6 +430,8 @@ class Session extends ChangeNotifier {
         if (s.startsWith('Sending') || s.startsWith('Receiving')) service();
       },
       offer: (items) async {
+        await refreshTrust();
+        if (link != l || trust?.blocked == true) return {};
         if (trust?.files == true && items.every((i) => i.kind == 'file'))
           return items.map((i) => i.id).toSet();
         return review(items);
@@ -433,6 +463,7 @@ class Session extends ChangeNotifier {
                 ])
               : await e.sink!.export(i.path, folder);
           lastResult = out;
+          if (kIsWeb) downloads = await downloadEntries();
           if (i.kind == 'voice') await playVoice(file);
         }
       },

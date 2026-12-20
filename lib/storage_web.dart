@@ -7,7 +7,8 @@ import 'storage.dart' show Part, Pick;
 @JS('relaySlice')
 external JSPromise<JSUint8Array> _slice(String url, int start, int end);
 @JS('relayRelease')
-external void releaseSource(String path);
+external void _release(String path);
+Future<void> releaseSource(String path) async => _release(path);
 
 class BrowserFile extends XFile {
   final int size;
@@ -53,6 +54,14 @@ Future<Part> partFor(String key) async => WebPart(key);
 
 Future<String> saveBatch(List<List<String>> files) =>
     invoke('batch', '', jsonEncode(files));
+
+Future<Map<String, String>> downloadEntries() async => {
+  for (final pair in jsonDecode(await invoke('downloads')))
+    pair[0] as String: pair[1] as String,
+};
+Future<void> manageDownload(String id, bool dismiss) async {
+  await invoke(dismiss ? 'dismiss' : 'again', id);
+}
 
 class WebPart implements Part {
   final String key;

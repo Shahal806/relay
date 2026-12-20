@@ -212,7 +212,6 @@ class Link {
     dc = null;
     remote = false;
     waiting.clear();
-    await old?.close();
     await old?.dispose();
     final p = await createPeerConnection({
       'iceServers': local
@@ -406,14 +405,18 @@ class Link {
     await c.send(RTCDataChannelMessage.fromBinary(data));
   }
 
+  Future<void> disposed = Future<void>.value();
   void close() {
     if (closed) return;
     closed = true;
     timeout?.cancel();
     ws?.sink.close();
-    dc?.close();
-    pc?.close();
-    pc?.dispose();
+    // The pinned plugin disposes its channels first. Closing them separately
+    // races peerConnectionDispose and can drop the native channel handler.
+    final active = pc;
+    pc = null;
+    dc = null;
+    if (active != null) disposed = active.dispose();
     disconnected();
   }
 }

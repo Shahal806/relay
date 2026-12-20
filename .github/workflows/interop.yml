@@ -1,0 +1,58 @@
+name: Browser and installed app
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [linux, android, windows]
+        required: true
+        default: linux
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ${{ inputs.platform == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        if: inputs.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      - run: npm ci
+        working-directory: worker
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build web --release --no-wasm-dry-run --no-web-resources-cdn
+      - name: Test Linux with Chrome
+        if: inputs.platform == 'linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang ninja-build libgtk-3-dev libsecret-1-dev libjsoncpp-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpulse-dev libasound2-dev libx11-dev xvfb xauth pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          xvfb-run -a bash tool/cross.sh linux
+      - name: Test Windows with Chrome
+        if: inputs.platform == 'windows'
+        shell: bash
+        run: bash tool/cross.sh windows
+      - name: Enable hardware acceleration on the disposable runner
+        if: inputs.platform == 'android'
+        run: |
+          if ! command -v setfacl; then sudo apt-get update && sudo apt-get install -y acl; fi
+          sudo setfacl -m u:$(id -un):rw /dev/kvm
+      - name: Test Android with Chrome
+        if: inputs.platform == 'android'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -memory 2048
+          script: bash tool/cross.sh emulator-5554

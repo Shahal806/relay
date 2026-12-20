@@ -50,7 +50,7 @@ Future<Session> peer(
   session.addListener(() {
     if (previous != session.status) {
       previous = session.status;
-      print('$name · $previous');
+      if (!previous.startsWith('Compare ')) print('$name · $previous');
     }
   });
   return session;
@@ -126,8 +126,11 @@ void main() {
           );
         }
       } finally {
+        final first = a.link, second = b.link;
         a.dispose();
         b.dispose();
+        await first?.disposed;
+        await second?.disposed;
         await room.close();
         await dir.delete(recursive: true);
       }
